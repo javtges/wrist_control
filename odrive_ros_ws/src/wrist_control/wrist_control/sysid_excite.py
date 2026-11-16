@@ -50,6 +50,10 @@ STATE_COLS = ['t', 't_pose', 'phase', 'point_id', 'tag_visible', 'mount_ok', 'n_
               'z_mm', 'x_mm', 'y_mm', 'lateral_mm', 'tilt_deg', 'tilt_dir_deg', 'twist_deg']
 STATE_COLS += [f'cmd{i}' for i in range(N)] + [f'meas{i}' for i in range(N)] + [f'motor_turns{i}' for i in range(N)]
 STATE_COLS += [f'vel{i}' for i in range(N)] + [f'torque{i}' for i in range(N)] + [f'iq{i}' for i in range(N)]
+# ODrive health per axis, so a run that stalls or overheats is visible in its own log.
+STATE_COLS += [f'fet_c{i}' for i in range(N)] + [f'motor_c{i}' for i in range(N)] + [f'bus_v{i}' for i in range(N)]
+STATE_COLS += [f'bus_i{i}' for i in range(N)] + [f'ctrl_err{i}' for i in range(N)] + [f'odrv_err{i}' for i in range(N)]
+STATE_COLS += [f'disarm{i}' for i in range(N)]
 POINT_COLS = ['point_id', 'direction', 'n', 'z_mm', 'x_mm', 'y_mm', 'lateral_mm', 'tilt_deg', 'tilt_dir_deg',
               'twist_deg', 'z_std_mm', 'lateral_std_mm', 'tilt_std_deg',
               'tag_mask', 'tag_mask_changes', 'fit_rms_px']
@@ -123,7 +127,8 @@ class SysIdExcite(Node):
         p('start_point', 0)            # resume: skip point ids below this (same seed = same order)
         p('require_zero', True)
         p('require_mount_ok', True)
-        p('out_dir', os.path.expanduser('~/.local/share/wrist_sysid'))
+        # HSA-UMI's data tree (git-ignored), beside the key_in_hole datasets; $HSA_WRIST_DATA overrides the root
+        p('out_dir', os.path.join(os.path.expanduser(os.environ.get('HSA_WRIST_DATA', '~/hsa-ws/HSA-UMI/data/wrist')), 'sysid'))
         g = lambda k: self.get_parameter(k).value  # noqa: E731
 
         self.mode, self.pattern = str(g('mode')), str(g('pattern'))
@@ -218,6 +223,10 @@ class SysIdExcite(Node):
         vel = list(s.motor_vel_turns_s) if s else [float('nan')] * N
         tq = list(s.torque_estimate_nm) if s else [float('nan')] * N
         iq = list(s.iq_measured_a) if s else [float('nan')] * N
+        health = [list(getattr(s, f)) if s and len(getattr(s, f)) == N else [float('nan')] * N
+                  for f in ('fet_temperature_c', 'motor_temperature_c', 'bus_voltage_v', 'bus_current_a')]
+        errs = [[int(v) for v in getattr(s, f)] if s and len(getattr(s, f)) == N else [0] * N
+                for f in ('controller_errors', 'odrive_errors', 'disarm_reason')]
         t_pose = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         phase = 'settle' if self.t_set is None or time.monotonic() - self.t_set < self.settle else 'hold'
         pid = int(self.ids[self.k]) if self.mode == 'static' and self.k < len(self.seq) else -1
@@ -225,7 +234,8 @@ class SysIdExcite(Node):
         row = [time.monotonic() - self.t0, t_pose, phase, pid, int(self.tag_visible), int(self.mount_ok), *qual,
                o.x, o.y, o.z, q.x, q.y, q.z, q.w,
                m['z_mm'], m['x_mm'], m['y_mm'], m['lateral_mm'], m['tilt_deg'], m['tilt_dir_deg'], m['twist_deg'],
-               *self.cmd.tolist(), *meas, *turns, *vel, *tq, *iq]
+               *self.cmd.tolist(), *meas, *turns, *vel, *tq, *iq,
+               *health[0], *health[1], *health[2], *health[3], *errs[0], *errs[1], *errs[2]]
         self.w_state.writerow(row)
         if phase == 'hold' and self.tag_visible and self.mount_ok:
             self.window.append((m, meas, turns, qual))

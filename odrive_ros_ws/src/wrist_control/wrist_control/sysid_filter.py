@@ -22,7 +22,7 @@ Two kinds of bad point:
 Logs written after 2026-11-09 also carry the tag set itself (tag_mask, tag_mask_changes,
 n_tags from /platform_pose/pose_quality); those are checked too.
 
-    sysid_filter ~/.local/share/wrist_sysid/sysid_static_grid_<stamp>_points.csv
+    sysid_filter ~/hsa-ws/HSA-UMI/data/wrist/sysid/sysid_static_grid_<stamp>_points.csv
       -> <stamp>_points_flagged.csv  every row + pose_ok, pose_flag, offset_tilt_deg, offset_mm
       -> <stamp>_points_clean.csv    pose_ok rows only (pass this to sysid_fit)
 """
