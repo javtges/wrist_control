@@ -2,7 +2,8 @@
 wrist_control.launch.py — the whole wrist: ODrive CAN bridges + hsa_odrive_control,
 odrive_position_monitor (/hsa_positions, the measured angles everything else reads),
 wrist_state_publisher (every axis's state in one stamped /hsa/wrist/state message),
-and by default the baseplate camera stack (camera_tracking tracking.launch.py:
+wrist_telemetry_logger (a CSV of that state at 10 Hz in $HSA_WRIST_DATA/telemetry, default ~/hsa-ws/HSA-UMI/data/wrist/telemetry, plus
+temperature / error / stall warnings, whenever the wrist is up), and by default the baseplate camera stack (camera_tracking tracking.launch.py:
 camera, AprilTag detector, platform_pose, plate_guard, tag_monitor), so the
 terminal and joint_commander_gui show at once whether the top plate is mounted
 the expected way round.
@@ -11,6 +12,8 @@ Launch arguments:
   camera        true (default) = also start the camera tracking stack
   state         true (default) = publish /hsa/wrist/state (wrist_state_publisher)
   state_rate    /hsa/wrist/state and /hsa_positions rate, Hz (default 100)
+  telemetry     true (default) = log /hsa/wrist/state to a CSV and warn on hot / faulted / stalled axes
+  telemetry_dir where the CSVs go (default $HSA_WRIST_DATA/telemetry = ~/hsa-ws/HSA-UMI/data/wrist/telemetry)
   show_window   true (default) = tag_monitor opens its live OpenCV window
   video_device  baseplate camera (default: the Arducam's /dev/v4l/by-id path; /dev/videoN moves between boots)
 
@@ -35,10 +38,13 @@ def generate_launch_description():
 
     camera = LaunchConfiguration('camera')
     state = LaunchConfiguration('state')
+    telemetry = LaunchConfiguration('telemetry')
     args = [
         DeclareLaunchArgument('camera', default_value='true'),
         DeclareLaunchArgument('state', default_value='true'),
         DeclareLaunchArgument('state_rate', default_value='100.0'),
+        DeclareLaunchArgument('telemetry', default_value='true'),
+        DeclareLaunchArgument('telemetry_dir', default_value=os.path.join(os.path.expanduser(os.environ.get('HSA_WRIST_DATA', '~/hsa-ws/HSA-UMI/data/wrist')), 'telemetry')),
         DeclareLaunchArgument('show_window', default_value='true'),
         DeclareLaunchArgument('video_device', default_value='/dev/v4l/by-id/usb-Arducam_Technology_Co.__Ltd._Arducam_OV9281_USB_Camera_UC762-video-index0'),
     ]
@@ -84,6 +90,20 @@ def generate_launch_description():
         }],
     )
 
+    # Needs the state topic: with state:=false it idles and logs nothing.
+    telemetry_node = Node(
+        package='wrist_control',
+        executable='wrist_telemetry_logger',
+        name='wrist_telemetry_logger',
+        output='screen',
+        condition=IfCondition(telemetry),
+        parameters=[{
+            'num_axes': 6,
+            'topic': '/hsa/wrist/state',
+            'out_dir': LaunchConfiguration('telemetry_dir'),
+        }],
+    )
+
     tracking = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(camera_share, 'launch', 'tracking.launch.py')
@@ -95,4 +115,4 @@ def generate_launch_description():
         }.items(),
     )
 
-    return LaunchDescription(args + [odrive_nodes, control_node, monitor_node, state_node, tracking])
+    return LaunchDescription(args + [odrive_nodes, control_node, monitor_node, state_node, telemetry_node, tracking])
