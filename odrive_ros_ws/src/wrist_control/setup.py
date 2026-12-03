@@ -14,7 +14,7 @@ setup(
         # config/wrist.yaml is a symlink to hsa_robots/wrist.yaml, which nodes
         # read directly (wrist_control.robot_config) — not installed, so no
         # stale copy ends up in share/.
-        (os.path.join('share', package_name, 'launch'), glob('launch/*')),
+        (os.path.join('share', package_name, 'launch'), glob('launch/*.launch.py')),
         (os.path.join('share', package_name, 'doc'), glob('doc/*.md')),
         # ros2 run looks in lib/<package>/ — setuptools 84 ignores [install] install_scripts
         (os.path.join('lib', package_name), glob('scripts/*')),
@@ -32,6 +32,11 @@ setup(
             'odrive_position_monitor = wrist_control.odrive_position_monitor:main',
             'odrive_watchdog_node = wrist_control.odrive_watchdog_node:main',
             'spacemouse_commander = wrist_control.spacemouse_commander:main',
+            'wrist_state_publisher = wrist_control.wrist_state_publisher:main',
+            'wrist_telemetry_logger = wrist_control.wrist_telemetry_logger:main',
+            'sysid_excite = wrist_control.sysid_excite:main',
+            'sysid_fit = wrist_control.sysid_fit:main',
+            'sysid_filter = wrist_control.sysid_filter:main',
         ],
     },
 )

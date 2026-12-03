@@ -5,7 +5,14 @@ joint_commander_gui — Tkinter + ROS2 GUI for commanding HSA wrist joints.
 Publishes Float32MultiArray to /hsa_odrive_control/joint_commands and
 controls ODrive parameters on the hsa_odrive_control node in real time.
 Shows each HSA's measured position from /hsa_positions and each ODrive's DC
-bus current from /odrive_axis{N}/odrive_status.
+bus current from /odrive_axis{N}/odrive_status, sets every joint at once
+("All joints" entry, or "Extend Fully" = each joint's max_angle, the
+demo-collection pose), and calls /set_platform_zero (camera_tracking
+platform_pose) once every HSA reads 0 deg, so the camera's platform zero is
+taken with the plate at rest. A banner across the top shows
+/plate_mount_status from camera_tracking's plate_guard: green when the top
+plate is mounted as expected, red when not, grey when the camera stack is not
+running.
 
 This is the only place the software (physical) zero is set: jog each HSA
 with its ±2° buttons (which, unlike the sliders, may go below the current
@@ -28,7 +35,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 
-from std_msgs.msg import Float32MultiArray
+from std_msgs.msg import Float32MultiArray, String
 from std_srvs.srv import Empty, Trigger
 from odrive_can.msg import ODriveStatus
 
@@ -259,6 +266,12 @@ class GUINode(Node):
         self._svc_reset_zero = self.create_client(Empty, f"/{self._TARGET}/reset_zero")
         self._svc_enable = self.create_client(Trigger, f"/{self._TARGET}/enable")
         self._svc_disable = self.create_client(Trigger, f"/{self._TARGET}/disable")
+        self._svc_platform_zero = self.create_client(Trigger, "/set_platform_zero")
+        self._plate_lock = threading.Lock()
+        self._plate_status: tuple[str, float] | None = None   # (text, monotonic time)
+        self.create_subscription(String, "/plate_mount_status", self._on_plate_status, 10)
+        self._platform_zero_lock = threading.Lock()
+        self._platform_zero_result: str | None = None
 
         try:
             from rclpy.parameter_client import AsyncParametersClient
@@ -318,6 +331,60 @@ class GUINode(Node):
             else:
                 out.append(entry[0])
         return out
+
+    # ── Plate mount status (camera_tracking plate_guard) ──────────────────────
+
+    PLATE_STATUS_STALE_S = 3.0
+
+    def _on_plate_status(self, msg: String) -> None:
+        with self._plate_lock:
+            self._plate_status = (msg.data, time.monotonic())
+
+    def get_plate_status(self) -> str | None:
+        """Latest plate_guard text, None when none or stale (camera stack off)."""
+        with self._plate_lock:
+            entry = self._plate_status
+        if entry is None or time.monotonic() - entry[1] > self.PLATE_STATUS_STALE_S:
+            return None
+        return entry[0]
+
+    # ── Platform zero (camera_tracking) ───────────────────────────────────────
+
+    PLATFORM_ZERO_TOL_DEG = 1.0
+
+    def platform_zero_ready(self) -> bool:
+        return self._svc_platform_zero.service_is_ready()
+
+    def joints_at_zero(self) -> bool:
+        """True when every measured extension angle is within tolerance of 0."""
+        angles = self.get_measured_angles()
+        return all(math.isfinite(a) and abs(a) <= self.PLATFORM_ZERO_TOL_DEG for a in angles)
+
+    def call_set_platform_zero(self) -> None:
+        if not self._svc_platform_zero.service_is_ready():
+            self._set_platform_zero_result("platform_pose not running")
+            return
+        future = self._svc_platform_zero.call_async(Trigger.Request())
+        future.add_done_callback(self._on_platform_zero_done)
+        self._set_platform_zero_result("setting platform zero…")
+
+    def _on_platform_zero_done(self, future) -> None:
+        try:
+            res = future.result()
+            text = ("OK: " if res.success else "REFUSED: ") + res.message
+        except Exception as e:  # service died mid-call
+            text = f"failed: {e}"
+        self._set_platform_zero_result(text)
+        self.get_logger().info("set_platform_zero -> " + text)
+
+    def _set_platform_zero_result(self, text: str) -> None:
+        with self._platform_zero_lock:
+            self._platform_zero_result = text
+
+    def take_platform_zero_result(self) -> str | None:
+        with self._platform_zero_lock:
+            text, self._platform_zero_result = self._platform_zero_result, None
+        return text
 
     # ── Service calls (fire-and-forget) ───────────────────────────────────────
 
@@ -389,6 +456,7 @@ class JointCommanderApp:
         root.title(f"HSA Joint Commander  ·  {node.robot.name}")
         root.resizable(False, False)
 
+        self._build_plate_banner()
         self._build_joint_panels()
         self._build_odrive_params()
         self._build_actions()
@@ -399,9 +467,31 @@ class JointCommanderApp:
 
     # ── Layout ────────────────────────────────────────────────────────────────
 
+    PLATE_COLORS = {"ok": "#1b5e20", "bad": "#b71c1c", "none": "#616161"}
+
+    def _build_plate_banner(self) -> None:
+        """Top-plate mounting check from camera_tracking's plate_guard."""
+        self._plate_banner = tk.Label(
+            self.root, text="plate check: camera_tracking not running",
+            bg=self.PLATE_COLORS["none"], fg="white",
+            font=("Courier", 10, "bold"), anchor="w", padx=10, pady=4,
+            wraplength=900, justify="left",
+        )
+        self._plate_banner.grid(row=0, column=0, columnspan=2, sticky="ew", padx=4, pady=(4, 0))
+
+    def _poll_plate_banner(self) -> None:
+        status = self.node.get_plate_status()
+        if status is None:
+            text, key = "plate check: camera_tracking not running", "none"
+        elif status.startswith("OK"):
+            text, key = "PLATE " + status, "ok"
+        else:
+            text, key = "PLATE " + status, "bad"
+        self._plate_banner.config(text=text, bg=self.PLATE_COLORS[key])
+
     def _build_joint_panels(self) -> None:
         outer = ttk.Frame(self.root, padding=4)
-        outer.grid(row=0, column=0, columnspan=2, sticky="ew")
+        outer.grid(row=1, column=0, columnspan=2, sticky="ew")
         self.panels: list[JointPanel] = []
         for hsa in self.node.robot.hsas:
             p = JointPanel(
@@ -412,7 +502,7 @@ class JointCommanderApp:
 
     def _build_odrive_params(self) -> None:
         f = ttk.LabelFrame(self.root, text="ODrive Parameters", padding=8)
-        f.grid(row=1, column=0, padx=8, pady=6, sticky="nsew")
+        f.grid(row=2, column=0, padx=8, pady=6, sticky="nsew")
 
         # Control mode
         ttk.Label(f, text="Control mode:").grid(row=0, column=0, sticky="w", pady=4)
@@ -486,7 +576,7 @@ class JointCommanderApp:
 
     def _build_actions(self) -> None:
         f = ttk.LabelFrame(self.root, text="Actions", padding=8)
-        f.grid(row=1, column=1, padx=8, pady=6, sticky="nsew")
+        f.grid(row=2, column=1, padx=8, pady=6, sticky="nsew")
 
         # Publish toggle — prominent
         self._pub_btn = tk.Button(
@@ -513,6 +603,23 @@ class JointCommanderApp:
             command=self._clear_zero,
         ).grid(row=2, column=0, columnspan=2, padx=6, pady=4, sticky="ew")
 
+        # Every joint at once: a typed angle, or full extension (each joint's max_angle). Both
+        # publish once immediately, like Go to Zero; the ODrives hold a position setpoint, so a
+        # single command is enough for a pose the wrist must keep for a whole session.
+        all_row = ttk.Frame(f)
+        all_row.grid(row=7, column=0, columnspan=2, padx=6, pady=(10, 2), sticky="ew")
+        ttk.Label(all_row, text="All joints (°):").pack(side="left")
+        self._all_var = tk.StringVar(value="0")
+        all_entry = ttk.Entry(all_row, textvariable=self._all_var, width=7)
+        all_entry.pack(side="left", padx=4)
+        all_entry.bind("<Return>", lambda _: self._set_all_from_entry())
+        ttk.Button(all_row, text="Set All", width=8, command=self._set_all_from_entry).pack(side="left", padx=2)
+        tk.Button(
+            all_row, text="⤒  Extend Fully", bg="#0d47a1", fg="white",
+            font=("Courier", 10, "bold"), relief="flat", padx=8,
+            command=self._extend_fully,
+        ).pack(side="left", padx=(8, 0))
+
         # Enable / Disable
         tk.Button(
             f, text="⚡  Enable", width=16,
@@ -537,6 +644,18 @@ class JointCommanderApp:
             rate_row, from_=1, to=200, textvariable=self._hz_var, width=6
         ).pack(side="left", padx=6)
 
+        # Camera platform zero: enabled only while every HSA reads 0 deg and
+        # the platform_pose service exists; the plate must sit flat first.
+        self._platform_zero_btn = ttk.Button(
+            f, text="⌖  Set Platform Zero (camera)", width=18 * 2 + 3,
+            command=self.node.call_set_platform_zero, state="disabled",
+        )
+        self._platform_zero_btn.grid(row=5, column=0, columnspan=2, padx=6, pady=(10, 2), sticky="ew")
+        self._platform_zero_lbl = ttk.Label(
+            f, text="", font=("Courier", 8), wraplength=330, justify="left",
+        )
+        self._platform_zero_lbl.grid(row=6, column=0, columnspan=2, padx=6, pady=(0, 4), sticky="w")
+
     # ── Measured-state poll loop ─────────────────────────────────────────────
 
     MEASURED_POLL_MS = 150
@@ -548,7 +667,22 @@ class JointCommanderApp:
             panel.set_measured_angle(angle)
         for panel, amps in zip(self.panels, self.node.get_bus_currents()):
             panel.set_bus_current(amps)
+        self._poll_platform_zero()
+        self._poll_plate_banner()
         self.root.after(self.MEASURED_POLL_MS, self._poll_measured)
+
+    def _poll_platform_zero(self) -> None:
+        ready = self.node.platform_zero_ready()
+        at_zero = self.node.joints_at_zero()
+        self._platform_zero_btn.config(state="normal" if ready and at_zero else "disabled")
+        result = self.node.take_platform_zero_result()
+        if result is not None:
+            self._platform_zero_lbl.config(text=result)
+        elif not ready:
+            self._platform_zero_lbl.config(text="platform_pose not running (camera_tracking)")
+        elif not at_zero:
+            self._platform_zero_lbl.config(
+                text=f"HSAs must all read 0 ± {self.node.PLATFORM_ZERO_TOL_DEG:g}° to set the zero")
 
     # ── Publish loop ──────────────────────────────────────────────────────────
 
@@ -617,6 +751,31 @@ class JointCommanderApp:
         for p in self.panels:
             p.set_angle(float(p.hsa.zero_point))
         self._publish_once()
+
+    def _set_all(self, angle: float) -> None:
+        """Move every slider to ``angle`` (clamped per joint) and publish once."""
+        for p in self.panels:
+            p.set_angle(max(p.hsa.min_angle, min(p.hsa.max_angle, float(angle))))
+        self._publish_once()
+        self.node.get_logger().info(
+            "all joints -> " + " ".join(f"{p.get_angle():.1f}" for p in self.panels) + " deg")
+
+    def _set_all_from_entry(self) -> None:
+        try:
+            angle = float(self._all_var.get())
+        except ValueError:
+            self.node.get_logger().warning(f"All joints: {self._all_var.get()!r} is not a number")
+            return
+        self._set_all(angle)
+
+    def _extend_fully(self) -> None:
+        """Every joint to its max_angle from wrist.yaml: the fully extended wrist."""
+        for p in self.panels:
+            p.set_angle(float(p.hsa.max_angle))
+        self._all_var.set(f"{self.panels[0].hsa.max_angle:g}" if self.panels else "")
+        self._publish_once()
+        self.node.get_logger().info(
+            "extend fully -> " + " ".join(f"{p.get_angle():.0f}" for p in self.panels) + " deg")
 
     def _set_zero_here(self) -> None:
         """Tell hsa_odrive_control to snapshot current positions as the

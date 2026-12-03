@@ -14,8 +14,10 @@
   <depend>std_srvs</depend>
   <depend>diagnostic_msgs</depend>
   <depend>odrive_can</depend>
+  <depend>hsa_wrist_msgs</depend>
   <depend>ament_index_python</depend>
   <depend>launch_ros</depend>
+  <exec_depend>camera_tracking</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
 
   <test_depend>ament_pytest</test_depend>
