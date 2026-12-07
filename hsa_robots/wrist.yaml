@@ -16,7 +16,7 @@ hsas:
     min_angle: 0.0
     max_angle: 360.0
     zero_point: 0.0
-    zero_offset: 0.545817
+    zero_offset: 0.290269
     index: 0
     motor: odrive
     gear_ratio: 2.0
@@ -25,7 +25,7 @@ hsas:
     min_angle: 0.0
     max_angle: 360.0
     zero_point: 0.0
-    zero_offset: 0.789525
+    zero_offset: 0.189501
     index: 1
     motor: odrive
     gear_ratio: 2.0
@@ -34,7 +34,7 @@ hsas:
     min_angle: 0.0
     max_angle: 360.0
     zero_point: 0.0
-    zero_offset: 0.576297
+    zero_offset: 0.365231
     index: 2
     motor: odrive
     gear_ratio: 2.0
@@ -43,7 +43,7 @@ hsas:
     min_angle: 0.0
     max_angle: 360.0
     zero_point: 0.0
-    zero_offset: 0.54656
+    zero_offset: 0.413135
     index: 3
     motor: odrive
     gear_ratio: 2.0
@@ -52,7 +52,7 @@ hsas:
     min_angle: 0.0
     max_angle: 360.0
     zero_point: 0.0
-    zero_offset: 0.316365
+    zero_offset: 0.316325
     index: 4
     motor: odrive
     gear_ratio: 2.0
@@ -61,7 +61,7 @@ hsas:
     min_angle: 0.0
     max_angle: 360.0
     zero_point: 0.0
-    zero_offset: 0.538823
+    zero_offset: 0.372079
     index: 5
     motor: odrive
     gear_ratio: 2.0
